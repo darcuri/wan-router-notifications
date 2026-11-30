@@ -65,6 +65,7 @@ class LocalMonitor:
             router_ip=self.config.router.host,
             router_name=self.config.router.name,
             wan_names=wan_names or None,
+            primary_wan=next(iter(self.config.router.wan_gateways), None),
         )
 
         self.telegram = TelegramNotifier(

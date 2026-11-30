@@ -279,3 +279,41 @@ class TestWanNameMapping:
         )
         alerts = engine.process_syslog_event(event)
         assert len(alerts) == 1 and "WAN/LAN3" in alerts[0].title
+
+
+def _wan(name: str, up: bool) -> WANState:
+    return WANState(
+        interface=name,
+        status=InterfaceStatus.UP if up else InterfaceStatus.DOWN,
+        since=datetime.now(UTC),
+    )
+
+
+class TestStartupBaseline:
+    def _poll(self, engine, wan1_up: bool, wan2_up: bool):
+        states = {"WAN1": _wan("WAN1", wan1_up), "WAN2": _wan("WAN2", wan2_up)}
+        alerts = []
+        for s in states.values():
+            alerts += engine.process_wan_state(s, all_states=states)
+        return alerts
+
+    def test_standby_down_on_startup_is_silent(self):
+        engine = AlertEngine(primary_wan="WAN1")
+        assert self._poll(engine, wan1_up=True, wan2_up=False) == []
+        assert self._poll(engine, wan1_up=True, wan2_up=False) == []
+
+    def test_startup_in_failover_alerts_primary_down(self):
+        engine = AlertEngine(primary_wan="WAN1")
+        alerts = self._poll(engine, wan1_up=False, wan2_up=True)
+        assert [a.title for a in alerts] == ["WAN1 DOWN"]
+
+    def test_startup_with_no_wan_up_alerts_both(self):
+        engine = AlertEngine(primary_wan="WAN1")
+        alerts = self._poll(engine, wan1_up=False, wan2_up=False)
+        assert sorted(a.title for a in alerts) == ["WAN1 DOWN", "WAN2 DOWN"]
+
+    def test_failover_after_baseline_still_alerts(self):
+        engine = AlertEngine(primary_wan="WAN1")
+        self._poll(engine, wan1_up=True, wan2_up=False)
+        alerts = self._poll(engine, wan1_up=False, wan2_up=True)
+        assert sorted(a.title for a in alerts) == ["WAN1 DOWN", "WAN2 RECOVERED"]
