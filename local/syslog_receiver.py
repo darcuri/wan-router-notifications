@@ -20,6 +20,7 @@ WAN_PATTERNS = [
     (re.compile(r"Backup \[(.+?)\] took effect"), "failover_activated"),
     (re.compile(r"Backup \[(.+?)\] was down"), "failover_deactivated"),
     (re.compile(r"physical connection status of \[(.+?)\] was down"), "link_down"),
+    (re.compile(r"physical connection status of \[(.+?)\] was up"), "link_up"),
     (
         re.compile(r"online detection result of \[(.+?)\] was (?:online|offline)"),
         "online_detection",

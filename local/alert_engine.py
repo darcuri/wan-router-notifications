@@ -41,9 +41,16 @@ class AlertEngine:
         self,
         router_ip: str = "192.168.0.1",
         router_name: str = "router",
+        wan_names: dict[str, str] | None = None,
+        primary_wan: str | None = None,
     ):
         self.router_ip = router_ip
         self.router_name = router_name
+        # Router syslog label -> configured WAN name. None = pass labels through unchanged.
+        self.wan_names = wan_names
+        # Primary WAN; any other WAN that is DOWN while another WAN is UP is a standby.
+        self.primary_wan = primary_wan
+        self._links_down: set[str] = set()
         self._wan_states: dict[str, AlertState] = {}
         self._previous_wan: dict[str, WANState] = {}
 
@@ -64,6 +71,20 @@ class AlertEngine:
 
         alert_state = self._wan_states[state.interface]
         previous = self._previous_wan.get(state.interface)
+
+        # First poll after startup: a standby WAN reads DOWN because it is not carrying
+        # traffic. Record it as the baseline instead of alerting.
+        if (
+            alert_state.current_status == InterfaceStatus.UNKNOWN
+            and state.status == InterfaceStatus.DOWN
+            and self._is_standby(state.interface, all_states)
+        ):
+            logger.info(f"{state.interface} baseline: standby (another WAN is active)")
+            alert_state.current_status = InterfaceStatus.DOWN
+            alert_state.last_status_change = now
+            self._previous_wan[state.interface] = state
+            return alerts
+
         state_changed = alert_state.should_alert(state.status)
 
         if state_changed:
@@ -149,6 +170,14 @@ class AlertEngine:
         self._previous_wan[state.interface] = state
         return alerts
 
+    def _is_standby(self, name: str, all_states: dict[str, WANState] | None) -> bool:
+        """True if `name` is a non-primary WAN and some other WAN is currently UP."""
+        if self.primary_wan is None or name == self.primary_wan or not all_states:
+            return False
+        return any(
+            s.status == InterfaceStatus.UP for n, s in all_states.items() if n != name
+        )
+
     def process_syslog_event(self, event: SyslogEvent) -> list[AlertEvent]:
         """Process a syslog event and return any alerts.
 
@@ -161,8 +190,16 @@ class AlertEngine:
     def _process_wan_syslog(self, event: SyslogEvent) -> list[AlertEvent]:
         """Process WAN-specific syslog events. No cooldown applied."""
         wan_event_type = event.metadata.get("wan_event_type", "")
-        wan_interface = event.metadata.get("wan_interface", "unknown")
+        label = event.metadata.get("wan_interface", "unknown")
         now = datetime.now(UTC)
+
+        mapped = label if self.wan_names is None else self.wan_names.get(label)
+        if mapped is None and wan_event_type in ("link_down", "link_up"):
+            logger.warning(
+                f"Ignoring {wan_event_type} for unmonitored router port {label!r}: {event.message}"
+            )
+            return []
+        wan_interface = mapped or label
 
         # ONLINE_DECTION events are confirmatory — log only, no alert
         if wan_event_type == "online_detection":
@@ -195,7 +232,27 @@ class AlertEngine:
                 timestamp=now,
             )]
 
+        if wan_event_type == "link_up":
+            if wan_interface not in self._links_down:
+                logger.info(
+                    f"{wan_interface} physical link up (no prior DOWN alert): {event.message}"
+                )
+                return []
+            self._links_down.discard(wan_interface)
+            return [AlertEvent(
+                severity=AlertSeverity.INFO,
+                category="wan",
+                title=f"{wan_interface} physical link UP",
+                message=(
+                    f"Router: {self.router_name} ({self.router_ip})\n"
+                    f"Time: {now.strftime('%Y-%m-%d %H:%M:%S UTC')}\n"
+                    f"Physical connection restored on {wan_interface}"
+                ),
+                timestamp=now,
+            )]
+
         if wan_event_type == "link_down":
+            self._links_down.add(wan_interface)
             return [AlertEvent(
                 severity=AlertSeverity.WARNING,
                 category="wan",

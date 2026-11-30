@@ -59,9 +59,13 @@ class LocalMonitor:
                 port=self.config.router.snmp_port,
             )
 
+        wan_names = {name: name for name in self.config.router.wan_gateways}
+        wan_names.update(self.config.router.syslog_wan_names)
         self.alert_engine = AlertEngine(
             router_ip=self.config.router.host,
             router_name=self.config.router.name,
+            wan_names=wan_names or None,
+            primary_wan=next(iter(self.config.router.wan_gateways), None),
         )
 
         self.telegram = TelegramNotifier(
@@ -85,12 +89,19 @@ class LocalMonitor:
         self._running = False
         self._recent_events: list[AlertEvent] = []
 
+    async def _send(self, alert: AlertEvent) -> None:
+        """Record, log and send one alert to Telegram."""
+        self._recent_events.append(alert)
+        logger.info(f"Alert -> Telegram [{alert.severity.name}] {alert.title}")
+        await self.telegram.send_alert(alert)
+
     def _on_syslog_event(self, event: SyslogEvent) -> None:
         """Handle incoming syslog event."""
+        if event.category == "wan":
+            logger.info(f"Router WAN syslog: {event.message}")
         alerts = self.alert_engine.process_syslog_event(event)
         for alert in alerts:
-            self._recent_events.append(alert)
-            asyncio.create_task(self.telegram.send_alert(alert))
+            asyncio.create_task(self._send(alert))
 
     async def _poll_loop(self) -> None:
         """Main polling loop."""
@@ -109,8 +120,7 @@ class LocalMonitor:
                 for state in wan_states.values():
                     alerts = self.alert_engine.process_wan_state(state, all_states=wan_states)
                     for alert in alerts:
-                        self._recent_events.append(alert)
-                        await self.telegram.send_alert(alert)
+                        await self._send(alert)
 
                 # Trim recent events list
                 self._recent_events = self._recent_events[-100:]

@@ -105,3 +105,12 @@ class TestSyslogReceiver:
         receiver = SyslogReceiver(port=5514, bind_address="127.0.0.1")
         assert receiver.port == 5514
         assert receiver.bind_address == "127.0.0.1"
+
+
+def test_physical_link_up_pattern():
+    from local.syslog_receiver import categorize_message
+    category, metadata = categorize_message(
+        "[osg:0C-EF-15-05-2C-DF]: The physical connection status of [WAN/LAN2] was up."
+    )
+    assert category == "wan"
+    assert metadata == {"wan_event_type": "link_up", "wan_interface": "WAN/LAN2"}
