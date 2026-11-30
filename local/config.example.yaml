@@ -12,6 +12,9 @@ router:
   # wan_interfaces:           # Optional: ifIndex for physical link monitoring
   #   WAN1: 4
   #   WAN2: 5
+  # syslog_wan_names:         # Optional: router syslog port label -> WAN name.
+  #   "WAN/LAN2": "WAN2"      # wan_gateways names map to themselves; link up/down
+  #                           # events for any other port are logged, not alerted.
 
 polling:
   normal_interval: 60

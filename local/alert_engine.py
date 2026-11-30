@@ -41,9 +41,13 @@ class AlertEngine:
         self,
         router_ip: str = "192.168.0.1",
         router_name: str = "router",
+        wan_names: dict[str, str] | None = None,
     ):
         self.router_ip = router_ip
         self.router_name = router_name
+        # Router syslog label -> configured WAN name. None = pass labels through unchanged.
+        self.wan_names = wan_names
+        self._links_down: set[str] = set()
         self._wan_states: dict[str, AlertState] = {}
         self._previous_wan: dict[str, WANState] = {}
 
@@ -161,8 +165,16 @@ class AlertEngine:
     def _process_wan_syslog(self, event: SyslogEvent) -> list[AlertEvent]:
         """Process WAN-specific syslog events. No cooldown applied."""
         wan_event_type = event.metadata.get("wan_event_type", "")
-        wan_interface = event.metadata.get("wan_interface", "unknown")
+        label = event.metadata.get("wan_interface", "unknown")
         now = datetime.now(UTC)
+
+        mapped = label if self.wan_names is None else self.wan_names.get(label)
+        if mapped is None and wan_event_type in ("link_down", "link_up"):
+            logger.warning(
+                f"Ignoring {wan_event_type} for unmonitored router port {label!r}: {event.message}"
+            )
+            return []
+        wan_interface = mapped or label
 
         # ONLINE_DECTION events are confirmatory — log only, no alert
         if wan_event_type == "online_detection":
@@ -195,7 +207,27 @@ class AlertEngine:
                 timestamp=now,
             )]
 
+        if wan_event_type == "link_up":
+            if wan_interface not in self._links_down:
+                logger.info(
+                    f"{wan_interface} physical link up (no prior DOWN alert): {event.message}"
+                )
+                return []
+            self._links_down.discard(wan_interface)
+            return [AlertEvent(
+                severity=AlertSeverity.INFO,
+                category="wan",
+                title=f"{wan_interface} physical link UP",
+                message=(
+                    f"Router: {self.router_name} ({self.router_ip})\n"
+                    f"Time: {now.strftime('%Y-%m-%d %H:%M:%S UTC')}\n"
+                    f"Physical connection restored on {wan_interface}"
+                ),
+                timestamp=now,
+            )]
+
         if wan_event_type == "link_down":
+            self._links_down.add(wan_interface)
             return [AlertEvent(
                 severity=AlertSeverity.WARNING,
                 category="wan",

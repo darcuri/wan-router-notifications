@@ -19,6 +19,10 @@ class RouterConfig(BaseModel):
     snmp_timeout: int = 5
     wan_gateways: dict[str, str] = {}  # e.g. {"WAN1": "192.168.1.254", "WAN2": "192.168.1.1"}
     wan_interfaces: dict[str, int] = {}  # WAN name -> ifIndex for ifOperStatus polling
+    # Router syslog port label -> configured WAN name, e.g. {"WAN/LAN2": "WAN2"}.
+    # Labels matching a wan_gateways key map to themselves. Link up/down events for any
+    # other port are logged but not sent to Telegram.
+    syslog_wan_names: dict[str, str] = {}
 
     @field_validator("snmp_auth_protocol")
     @classmethod
